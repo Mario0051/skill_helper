@@ -8,9 +8,9 @@ use crate::il2cpp_types::{Il2CppArray, Il2CppObject, Il2CppString};
 use crate::plugin_api::VtableV2;
 use crate::{get_real_target_addr, VTABLE_PTR};
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "android"))]
 pub static UPDATE_CURRENT_ORIG: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(target_os = "ios")]
 pub static UPDATE_SKILL_NAME_ORIG: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 pub static SETUP_SCROLL_LIST_ORIG: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 pub static PLAY_OUT_VIEW_ORIG: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
@@ -40,6 +40,7 @@ pub static VC_INSTANCE: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut())
 pub static SKILL_LIST_PTR: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 pub static IS_OMISSION: AtomicBool = AtomicBool::new(false);
 pub static NEEDS_REFRESH: AtomicBool = AtomicBool::new(false);
+pub static NEEDS_LIVE_UPDATE: AtomicBool = AtomicBool::new(false);
 
 pub static TRACKED_LEARNING_ITEMS: Lazy<Mutex<Vec<u32>>> = Lazy::new(|| Mutex::new(Vec::new()));
 pub static TRACKED_INNER_ITEMS: Lazy<Mutex<Vec<(u32, i32)>>> = Lazy::new(|| Mutex::new(Vec::new()));
@@ -77,132 +78,158 @@ pub unsafe fn install(vtable: &VtableV2, interceptor: *mut c_void, image: *mut c
 
     let class_learning_item = (vtable.il2cpp_get_class)(image, c"Gallop".as_ptr(), c"PartsSingleModeSkillLearningListItem".as_ptr());
 
-    #[cfg(target_os = "windows")]
-    {
+    #[cfg(any(target_os = "windows", target_os = "android"))]
+    if !class_learning_item.is_null() {
         let update_current_addr = (vtable.il2cpp_get_method_addr)(class_learning_item, c"UpdateCurrent".as_ptr(), 0);
         if !update_current_addr.is_null() {
             UPDATE_CURRENT_ORIG.store((vtable.interceptor_hook)(
-                interceptor, crate::get_real_target_addr(update_current_addr as *mut u8), update_current_hook as *mut c_void
+                interceptor, get_real_target_addr(update_current_addr as *mut u8), update_current_hook as *mut c_void
             ), Ordering::SeqCst);
         }
     }
 
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    {
+    #[cfg(target_os = "ios")]
+    if !class_learning_item.is_null() {
         let update_name_addr = (vtable.il2cpp_get_method_addr)(class_learning_item, c"UpdateSkillName".as_ptr(), 1);
         if !update_name_addr.is_null() {
             UPDATE_SKILL_NAME_ORIG.store((vtable.interceptor_hook)(
-                interceptor, crate::get_real_target_addr(update_name_addr as *mut u8), update_skill_name_hook as *mut c_void
+                interceptor, get_real_target_addr(update_name_addr as *mut u8), update_skill_name_hook as *mut c_void
             ), Ordering::SeqCst);
         }
     }
 
     let class_vc = (vtable.il2cpp_get_class)(image, c"Gallop".as_ptr(), c"SingleModeSkillLearningViewController".as_ptr());
-    let setup_scroll_list_addr = (vtable.il2cpp_get_method_addr)(class_vc, c"SetupScrollList".as_ptr(), 3);
-    SETUP_SCROLL_LIST_ORIG.store((vtable.interceptor_hook)(
-        interceptor, get_real_target_addr(setup_scroll_list_addr as *mut u8), setup_scroll_list_hook as *mut c_void
-    ), Ordering::SeqCst);
+    if !class_vc.is_null() {
+        let setup_scroll_list_addr = (vtable.il2cpp_get_method_addr)(class_vc, c"SetupScrollList".as_ptr(), 3);
+        if !setup_scroll_list_addr.is_null() {
+            SETUP_SCROLL_LIST_ORIG.store((vtable.interceptor_hook)(
+                interceptor, get_real_target_addr(setup_scroll_list_addr as *mut u8), setup_scroll_list_hook as *mut c_void
+            ), Ordering::SeqCst);
+        }
 
-    let play_out_addr = (vtable.il2cpp_get_method_addr)(class_vc, c"PlayOutView".as_ptr(), 0);
-    PLAY_OUT_VIEW_ORIG.store((vtable.interceptor_hook)(
-        interceptor, get_real_target_addr(play_out_addr as *mut u8), play_out_view_hook as *mut c_void
-    ), Ordering::SeqCst);
+        let play_out_addr = (vtable.il2cpp_get_method_addr)(class_vc, c"PlayOutView".as_ptr(), 0);
+        if !play_out_addr.is_null() {
+            PLAY_OUT_VIEW_ORIG.store((vtable.interceptor_hook)(
+                interceptor, get_real_target_addr(play_out_addr as *mut u8), play_out_view_hook as *mut c_void
+            ), Ordering::SeqCst);
+        }
+    }
 
     let ui_image = (vtable.il2cpp_get_assembly_image)(c"UnityEngine.UI".as_ptr());
-    let es_class = (vtable.il2cpp_get_class)(ui_image, c"UnityEngine.EventSystems".as_ptr(), c"EventSystem".as_ptr());
-    let es_update_addr = (vtable.il2cpp_get_method_addr)(es_class, c"Update".as_ptr(), 0);
-    if !es_update_addr.is_null() {
-        EVENT_SYSTEM_UPDATE_ORIG.store((vtable.interceptor_hook)(
-            interceptor, get_real_target_addr(es_update_addr as *mut u8), event_system_update_hook as *mut c_void
-        ), Ordering::SeqCst);
+    if !ui_image.is_null() {
+        let es_class = (vtable.il2cpp_get_class)(ui_image, c"UnityEngine.EventSystems".as_ptr(), c"EventSystem".as_ptr());
+        if !es_class.is_null() {
+            let es_update_addr = (vtable.il2cpp_get_method_addr)(es_class, c"Update".as_ptr(), 0);
+            if !es_update_addr.is_null() {
+                EVENT_SYSTEM_UPDATE_ORIG.store((vtable.interceptor_hook)(
+                    interceptor, get_real_target_addr(es_update_addr as *mut u8), event_system_update_hook as *mut c_void
+                ), Ordering::SeqCst);
+            }
+        }
     }
 
     let class_skill_hint = (vtable.il2cpp_get_class)(image, c"Gallop".as_ptr(), c"DialogSkillHint".as_ptr());
-    let hint_open_addr = (vtable.il2cpp_get_method_addr)(class_skill_hint, c"Open".as_ptr(), 1);
-    if !hint_open_addr.is_null() {
-        DIALOG_SKILL_HINT_OPEN_ORIG.store((vtable.interceptor_hook)(
-            interceptor, get_real_target_addr(hint_open_addr as *mut u8), dialog_skill_hint_open_hook as *mut c_void
-        ), Ordering::SeqCst);
+    if !class_skill_hint.is_null() {
+        let hint_open_addr = (vtable.il2cpp_get_method_addr)(class_skill_hint, c"Open".as_ptr(), 1);
+        if !hint_open_addr.is_null() {
+            DIALOG_SKILL_HINT_OPEN_ORIG.store((vtable.interceptor_hook)(
+                interceptor, get_real_target_addr(hint_open_addr as *mut u8), dialog_skill_hint_open_hook as *mut c_void
+            ), Ordering::SeqCst);
+        }
     }
 
     let class_skill_list_item = (vtable.il2cpp_get_class)(image, c"Gallop".as_ptr(), c"PartsSingleModeSkillListItem".as_ptr());
     let class_dialog_single_mode_succession_skill_list = (vtable.il2cpp_get_class)(image, c"Gallop".as_ptr(), c"DialogSingleModeSuccessionSkillList".as_ptr());
 
     #[cfg(any(target_os = "windows", target_os = "ios"))]
-    {
+    if !class_skill_list_item.is_null() {
         let update_item_addr = (vtable.il2cpp_get_method_addr)(class_skill_list_item, c"UpdateItem".as_ptr(), 5);
         if !update_item_addr.is_null() {
             PARTS_SKILL_LIST_ITEM_UPDATE_ORIG.store((vtable.interceptor_hook)(
-                interceptor, crate::get_real_target_addr(update_item_addr as *mut u8), parts_skill_list_item_update_hook as *mut c_void
+                interceptor, get_real_target_addr(update_item_addr as *mut u8), parts_skill_list_item_update_hook as *mut c_void
             ), Ordering::SeqCst);
         }
     }
 
     #[cfg(target_os = "android")]
-    {
+    if !class_skill_list_item.is_null() {
         let setup_need_skill_point_addr = (vtable.il2cpp_get_method_addr)(class_skill_list_item, c"SetupNeedSkillPoint".as_ptr(), 0);
         if !setup_need_skill_point_addr.is_null() {
             PARTS_SKILL_LIST_ITEM_SETUP_NEED_SKILL_POINT_ORIG.store((vtable.interceptor_hook)(
-                interceptor, crate::get_real_target_addr(setup_need_skill_point_addr as *mut u8), parts_skill_list_item_setup_need_skill_point_hook as *mut c_void
+                interceptor, get_real_target_addr(setup_need_skill_point_addr as *mut u8), parts_skill_list_item_setup_need_skill_point_hook as *mut c_void
             ), Ordering::SeqCst);
         }
     }
 
-    let setup_addr = (vtable.il2cpp_get_method_addr)(class_dialog_single_mode_succession_skill_list, c"Setup".as_ptr(), 3);
-    if !setup_addr.is_null() {
-        DIALOG_SINGLE_MODE_SUCCESSION_SKILL_LIST_SETUP_ORIG.store((vtable.interceptor_hook)(
-            interceptor, crate::get_real_target_addr(setup_addr as *mut u8), dialog_single_mode_succession_skill_list_setup_hook as *mut c_void
-        ), Ordering::SeqCst);
+    if !class_dialog_single_mode_succession_skill_list.is_null() {
+        let setup_addr = (vtable.il2cpp_get_method_addr)(class_dialog_single_mode_succession_skill_list, c"Setup".as_ptr(), 3);
+        if !setup_addr.is_null() {
+            DIALOG_SINGLE_MODE_SUCCESSION_SKILL_LIST_SETUP_ORIG.store((vtable.interceptor_hook)(
+                interceptor, get_real_target_addr(setup_addr as *mut u8), dialog_single_mode_succession_skill_list_setup_hook as *mut c_void
+            ), Ordering::SeqCst);
+        }
     }
 
     let class_skill_container = (vtable.il2cpp_get_class)(image, c"Gallop".as_ptr(), c"PartsSingleModeSkillListItemContainer".as_ptr());
-    let update_container_addr = (vtable.il2cpp_get_method_addr)(class_skill_container, c"UpdateItem".as_ptr(), 2);
-    if !update_container_addr.is_null() {
-        PARTS_SKILL_LIST_CONTAINER_UPDATE_ORIG.store((vtable.interceptor_hook)(
-            interceptor, crate::get_real_target_addr(update_container_addr as *mut u8), parts_skill_list_container_update_hook as *mut c_void
-        ), Ordering::SeqCst);
+    if !class_skill_container.is_null() {
+        let update_container_addr = (vtable.il2cpp_get_method_addr)(class_skill_container, c"UpdateItem".as_ptr(), 2);
+        if !update_container_addr.is_null() {
+            PARTS_SKILL_LIST_CONTAINER_UPDATE_ORIG.store((vtable.interceptor_hook)(
+                interceptor, get_real_target_addr(update_container_addr as *mut u8), parts_skill_list_container_update_hook as *mut c_void
+            ), Ordering::SeqCst);
+        }
     }
 
     let class_deck_skill_item = (vtable.il2cpp_get_class)(image, c"Gallop".as_ptr(), c"PartsSupportCardDeckSkillListItem".as_ptr());
-    let deck_update_item_addr = (vtable.il2cpp_get_method_addr)(class_deck_skill_item, c"UpdateItem".as_ptr(), 2);
-    if !deck_update_item_addr.is_null() {
-        DECK_SKILL_ITEM_UPDATE_ORIG.store((vtable.interceptor_hook)(
-            interceptor, crate::get_real_target_addr(deck_update_item_addr as *mut u8), deck_skill_item_update_hook as *mut c_void
-        ), Ordering::SeqCst);
+    if !class_deck_skill_item.is_null() {
+        let deck_update_item_addr = (vtable.il2cpp_get_method_addr)(class_deck_skill_item, c"UpdateItem".as_ptr(), 2);
+        if !deck_update_item_addr.is_null() {
+            DECK_SKILL_ITEM_UPDATE_ORIG.store((vtable.interceptor_hook)(
+                interceptor, get_real_target_addr(deck_update_item_addr as *mut u8), deck_skill_item_update_hook as *mut c_void
+            ), Ordering::SeqCst);
+        }
     }
 
     let class_deck_dialog = (vtable.il2cpp_get_class)(image, c"Gallop".as_ptr(), c"DialogSupportCardDeckEffectList".as_ptr());
-    let setup_skill_content_addr = (vtable.il2cpp_get_method_addr)(class_deck_dialog, c"SetupSkillContent".as_ptr(), 2);
-    if !setup_skill_content_addr.is_null() {
-        SETUP_SKILL_CONTENT_ORIG.store((vtable.interceptor_hook)(
-            interceptor, crate::get_real_target_addr(setup_skill_content_addr as *mut u8), setup_skill_content_hook as *mut c_void
-        ), Ordering::SeqCst);
+    if !class_deck_dialog.is_null() {
+        let setup_skill_content_addr = (vtable.il2cpp_get_method_addr)(class_deck_dialog, c"SetupSkillContent".as_ptr(), 2);
+        if !setup_skill_content_addr.is_null() {
+            SETUP_SKILL_CONTENT_ORIG.store((vtable.interceptor_hook)(
+                interceptor, get_real_target_addr(setup_skill_content_addr as *mut u8), setup_skill_content_hook as *mut c_void
+            ), Ordering::SeqCst);
+        }
     }
 
     let class_single_mode_skill_list = (vtable.il2cpp_get_class)(image, c"Gallop".as_ptr(), c"PartsSingleModeSkillList".as_ptr());
-    let setup_list_addr = (vtable.il2cpp_get_method_addr)(class_single_mode_skill_list, c"Setup".as_ptr(), 2);
-    if !setup_list_addr.is_null() {
-        PARTS_SINGLE_MODE_SKILL_LIST_SETUP_ORIG.store((vtable.interceptor_hook)(
-            interceptor, crate::get_real_target_addr(setup_list_addr as *mut u8), parts_single_mode_skill_list_setup_hook as *mut c_void
-        ), Ordering::SeqCst);
+    if !class_single_mode_skill_list.is_null() {
+        let setup_list_addr = (vtable.il2cpp_get_method_addr)(class_single_mode_skill_list, c"Setup".as_ptr(), 2);
+        if !setup_list_addr.is_null() {
+            PARTS_SINGLE_MODE_SKILL_LIST_SETUP_ORIG.store((vtable.interceptor_hook)(
+                interceptor, get_real_target_addr(setup_list_addr as *mut u8), parts_single_mode_skill_list_setup_hook as *mut c_void
+            ), Ordering::SeqCst);
+        }
     }
 
     let class_factor_item = (vtable.il2cpp_get_class)(image, c"Gallop".as_ptr(), c"GenerateSuccessionCharaPriorityFactorGroupListItem".as_ptr());
-    let factor_setup_addr = (vtable.il2cpp_get_method_addr)(class_factor_item, c"Setup".as_ptr(), 7);
-    if !factor_setup_addr.is_null() {
-        FACTOR_LIST_ITEM_SETUP_ORIG.store((vtable.interceptor_hook)(
-            interceptor, crate::get_real_target_addr(factor_setup_addr as *mut u8), factor_list_item_setup_hook as *mut c_void
-        ), Ordering::SeqCst);
+    if !class_factor_item.is_null() {
+        let factor_setup_addr = (vtable.il2cpp_get_method_addr)(class_factor_item, c"Setup".as_ptr(), 7);
+        if !factor_setup_addr.is_null() {
+            FACTOR_LIST_ITEM_SETUP_ORIG.store((vtable.interceptor_hook)(
+                interceptor, get_real_target_addr(factor_setup_addr as *mut u8), factor_list_item_setup_hook as *mut c_void
+            ), Ordering::SeqCst);
+        }
     }
 
     let class_factor_model = (vtable.il2cpp_get_class)(image, c"Gallop".as_ptr(), c"GenerateSuccessionCharaPriorityFactorSelectModel".as_ptr());
-    let get_filtered_list_addr = (vtable.il2cpp_get_method_addr)(class_factor_model, c"get_FilteredFactorGroupList".as_ptr(), 0);
-    if !get_filtered_list_addr.is_null() {
-        GET_FILTERED_FACTOR_GROUP_LIST_ORIG.store((vtable.interceptor_hook)(
-            interceptor,
-            crate::get_real_target_addr(get_filtered_list_addr as *mut u8),
-            get_filtered_factor_group_list_hook as *mut c_void
-        ), Ordering::SeqCst);
+    if !class_factor_model.is_null() {
+        let get_filtered_list_addr = (vtable.il2cpp_get_method_addr)(class_factor_model, c"get_FilteredFactorGroupList".as_ptr(), 0);
+        if !get_filtered_list_addr.is_null() {
+            GET_FILTERED_FACTOR_GROUP_LIST_ORIG.store((vtable.interceptor_hook)(
+                interceptor,
+                get_real_target_addr(get_filtered_list_addr as *mut u8),
+                get_filtered_factor_group_list_hook as *mut c_void
+            ), Ordering::SeqCst);
+        }
     }
 
     let class_factor_select = (vtable.il2cpp_get_class)(image, c"Gallop".as_ptr(), c"GenerateSuccessionCharaPriorityFactorSelect".as_ptr());
@@ -210,14 +237,14 @@ pub unsafe fn install(vtable: &VtableV2, interceptor: *mut c_void, image: *mut c
         let show_addr = (vtable.il2cpp_get_method_addr)(class_factor_select, c"Show".as_ptr(), 0);
         if !show_addr.is_null() {
             FACTOR_SELECT_SHOW_ORIG.store((vtable.interceptor_hook)(
-                interceptor, crate::get_real_target_addr(show_addr as *mut u8), factor_select_show_hook as *mut c_void
+                interceptor, get_real_target_addr(show_addr as *mut u8), factor_select_show_hook as *mut c_void
             ), Ordering::SeqCst);
         }
 
         let hide_addr = (vtable.il2cpp_get_method_addr)(class_factor_select, c"Hide".as_ptr(), 1);
         if !hide_addr.is_null() {
             FACTOR_SELECT_HIDE_ORIG.store((vtable.interceptor_hook)(
-                interceptor, crate::get_real_target_addr(hide_addr as *mut u8), factor_select_hide_hook as *mut c_void
+                interceptor, get_real_target_addr(hide_addr as *mut u8), factor_select_hide_hook as *mut c_void
             ), Ordering::SeqCst);
         }
     }
@@ -313,7 +340,7 @@ unsafe fn update_and_sort_item_group(
     let get_text_addr = (vtable.il2cpp_get_method_addr_cached)(text_class, c"get_text".as_ptr(), 0);
     let set_text_addr = (vtable.il2cpp_get_method_addr_cached)(text_class, c"set_text".as_ptr(), 1);
 
-    let string_new: extern "C" fn(*const std::ffi::c_char) -> *mut Il2CppString = std::mem::transmute(IL2CPP_STRING_NEW.load(std::sync::atomic::Ordering::Relaxed));
+    let string_new: extern "C" fn(*const std::ffi::c_char) -> *mut Il2CppString = std::mem::transmute(IL2CPP_STRING_NEW.load(Ordering::Relaxed));
 
     if get_transform_addr.is_null() || get_parent_addr.is_null() || get_sibling_index_addr.is_null()
         || set_sibling_index_addr.is_null() || get_text_addr.is_null() || set_text_addr.is_null()
@@ -348,10 +375,11 @@ unsafe fn update_and_sort_item_group(
 
         if !name_field.is_null() {
             let mut name_text_obj: *mut Il2CppObject = std::ptr::null_mut();
-            (vtable.il2cpp_get_field_value)(item_ptr as *mut std::ffi::c_void, name_field, &mut name_text_obj as *const _ as *mut std::ffi::c_void);
+            (vtable.il2cpp_get_field_value)(item_ptr as *mut std::ffi::c_void, name_field, &mut name_text_obj as *mut _ as *mut std::ffi::c_void);
 
             if !name_text_obj.is_null() {
-                let current_str = (*get_text(name_text_obj)).as_string();
+                let text_ptr = get_text(name_text_obj);
+                let current_str = if !text_ptr.is_null() { (*text_ptr).as_string() } else { String::new() };
                 let base_str = current_str.split("<color=").next().unwrap_or(&current_str).trim_end();
 
                 let new_text = if score > 0.0 && enable_scoring {
@@ -361,7 +389,7 @@ unsafe fn update_and_sort_item_group(
                 };
 
                 if new_text != current_str {
-                    if let Ok(c_str) = std::ffi::CString::new(new_text.replace('\0', "")) {
+                    if let Ok(c_str) = CString::new(new_text.replace('\0', "")) {
                         set_text(name_text_obj, string_new(c_str.as_ptr()));
                     }
                 }
@@ -395,7 +423,7 @@ unsafe fn update_and_sort_item_group(
 
             let mut managed_by_global = false;
             if is_inner {
-                let global_map = crate::hooks::SETUP_LIST_ORIGINAL_ORDER.lock().unwrap();
+                let global_map = SETUP_LIST_ORIGINAL_ORDER.lock().unwrap();
                 for orig_order in global_map.values() {
                     if orig_order.contains(&skill_id) { managed_by_global = true; break; }
                 }
@@ -403,7 +431,7 @@ unsafe fn update_and_sort_item_group(
             if managed_by_global { continue; }
 
             let transform_ptr = transform as usize;
-            let mut order_map = crate::hooks::TRANSFORM_ORIGINAL_ORDER.lock().unwrap();
+            let mut order_map = TRANSFORM_ORIGINAL_ORDER.lock().unwrap();
             let map_key = (transform_ptr, skill_id);
             let mut needs_update = true;
             if let Some(&(p_ptr, _, _)) = order_map.get(&map_key) {
@@ -423,7 +451,7 @@ unsafe fn update_and_sort_item_group(
     }
 
     if is_inner {
-        let mut roots: std::collections::HashMap<usize, Vec<(*mut Il2CppObject, *mut Il2CppObject, f64, i32, bool)>> = std::collections::HashMap::new();
+        let mut roots: HashMap<usize, Vec<(*mut Il2CppObject, *mut Il2CppObject, f64, i32, bool)>> = HashMap::new();
 
         for (item_ptr, transform, parent, grandparent, score, skill_id, is_hint) in active_items {
             if parent.is_null() { continue; }
@@ -435,7 +463,7 @@ unsafe fn update_and_sort_item_group(
             if group.is_empty() { continue; }
 
             let mut available_slots = Vec::new();
-            let order_map = crate::hooks::TRANSFORM_ORIGINAL_ORDER.lock().unwrap();
+            let order_map = TRANSFORM_ORIGINAL_ORDER.lock().unwrap();
             for item in group.iter() {
                 let transform_ptr = item.1 as usize;
                 let skill_id = item.3;
@@ -456,7 +484,7 @@ unsafe fn update_and_sort_item_group(
 
                     let get_sort_key = |skill_id: i32, transform_ptr: usize, is_hint: bool| -> (usize, usize) {
                         if is_hint {
-                            let hint_map = crate::hooks::HINT_ORIGINAL_ORDER.lock().unwrap();
+                            let hint_map = HINT_ORIGINAL_ORDER.lock().unwrap();
                             for orig_order in hint_map.values() {
                                 if let Some(pos) = orig_order.iter().position(|&id| id == skill_id) {
                                     return (pos, 0);
@@ -464,11 +492,11 @@ unsafe fn update_and_sort_item_group(
                             }
                         }
 
-                        let order_map = crate::hooks::TRANSFORM_ORIGINAL_ORDER.lock().unwrap();
+                        let order_map = TRANSFORM_ORIGINAL_ORDER.lock().unwrap();
                         let &(orig_parent, p_idx, t_idx) = order_map.get(&(transform_ptr, skill_id)).unwrap_or(&(0, 0, 0));
                         drop(order_map);
 
-                        let container_map = crate::hooks::CONTAINER_ORIGINAL_ORDER.lock().unwrap();
+                        let container_map = CONTAINER_ORIGINAL_ORDER.lock().unwrap();
                         if let Some(orig_order) = container_map.get(&orig_parent) {
                             if let Some(pos) = orig_order.iter().position(|&id| id == skill_id) {
                                 return (p_idx as usize, pos);
@@ -507,7 +535,7 @@ unsafe fn update_and_sort_item_group(
             }
         }
     } else {
-        let mut grouped_items: std::collections::HashMap<usize, Vec<(*mut Il2CppObject, *mut Il2CppObject, f64, i32, i32)>> = std::collections::HashMap::new();
+        let mut grouped_items: HashMap<usize, Vec<(*mut Il2CppObject, *mut Il2CppObject, f64, i32, i32)>> = HashMap::new();
 
         for (item_ptr, transform, parent, _grandparent, score, skill_id, _is_hint) in active_items {
             if parent.is_null() { continue; }
@@ -540,7 +568,7 @@ unsafe fn update_and_sort_item_group(
 
                 run.sort_by(|a, b| {
                     if !enable_scoring {
-                        let order_map = crate::hooks::TRANSFORM_ORIGINAL_ORDER.lock().unwrap();
+                        let order_map = TRANSFORM_ORIGINAL_ORDER.lock().unwrap();
                         let a_slot = order_map.get(&(a.1 as usize, a.4)).unwrap_or(&(0, 0, 0));
                         let b_slot = order_map.get(&(b.1 as usize, b.4)).unwrap_or(&(0, 0, 0));
                         return a_slot.2.cmp(&b_slot.2);
@@ -563,6 +591,8 @@ unsafe fn update_and_sort_item_group(
 
 extern "C" fn event_system_update_hook(this: *mut c_void) {
     if NEEDS_REFRESH.swap(false, Ordering::SeqCst) {
+        NEEDS_LIVE_UPDATE.store(false, Ordering::SeqCst);
+
         let vc = VC_INSTANCE.load(Ordering::Relaxed);
         let list = SKILL_LIST_PTR.load(Ordering::Relaxed);
 
@@ -615,6 +645,10 @@ extern "C" fn event_system_update_hook(this: *mut c_void) {
 
             apply_live_ui_updates(true);
         }
+    } else if NEEDS_LIVE_UPDATE.swap(false, Ordering::SeqCst) {
+        unsafe {
+            apply_live_ui_updates(true);
+        }
     }
 
     let orig_ptr = EVENT_SYSTEM_UPDATE_ORIG.load(Ordering::Relaxed);
@@ -652,8 +686,8 @@ pub unsafe fn sort_and_collect_skills(skill_info_list: *mut c_void) {
     }
 
     let mut sortable_infos = Vec::with_capacity(size as usize);
-    let mut family_unique_skills: std::collections::HashMap<i32, std::collections::HashMap<i32, f64>> = std::collections::HashMap::new();
-    let mut family_max_costs: std::collections::HashMap<i32, i32> = std::collections::HashMap::new();
+    let mut family_unique_skills: HashMap<i32, HashMap<i32, f64>> = HashMap::new();
+    let mut family_max_costs: HashMap<i32, i32> = HashMap::new();
 
     for i in 0..size as usize {
         let obj = (*items_array).get_obj(i);
@@ -728,7 +762,7 @@ pub unsafe fn sort_and_collect_skills(skill_info_list: *mut c_void) {
             primary_id
         };
 
-        let fam_map = family_unique_skills.entry(group_id).or_insert_with(std::collections::HashMap::new);
+        let fam_map = family_unique_skills.entry(group_id).or_insert_with(HashMap::new);
         for (sid, score) in temp_skills {
             fam_map.insert(sid, score);
         }
@@ -746,7 +780,7 @@ pub unsafe fn sort_and_collect_skills(skill_info_list: *mut c_void) {
         });
     }
 
-    let mut group_total_scores = std::collections::HashMap::new();
+    let mut group_total_scores = HashMap::new();
     for (g_id, skills) in &family_unique_skills {
         let t_score: f64 = skills.values().sum();
         group_total_scores.insert(*g_id, t_score);
@@ -880,9 +914,11 @@ unsafe fn update_learning_item_text(this: *mut Il2CppObject, vtable: &VtableV2, 
 
     let image = (vtable.il2cpp_get_assembly_image)(c"umamusume".as_ptr());
     let class = (vtable.il2cpp_get_class)(image, c"Gallop".as_ptr(), c"PartsSingleModeSkillLearningListItem".as_ptr());
+    if class.is_null() { return; }
 
-    let get_top_info: extern "C" fn(*mut Il2CppObject) -> *mut Il2CppObject =
-        std::mem::transmute((vtable.il2cpp_get_method_addr_cached)(class, c"GetTopInfo".as_ptr(), 0));
+    let get_top_info_addr = (vtable.il2cpp_get_method_addr_cached)(class, c"GetTopInfo".as_ptr(), 0);
+    if get_top_info_addr.is_null() { return; }
+    let get_top_info: extern "C" fn(*mut Il2CppObject) -> *mut Il2CppObject = std::mem::transmute(get_top_info_addr);
     let info_obj = get_top_info(this);
     if info_obj.is_null() { return; }
 
@@ -900,16 +936,23 @@ unsafe fn update_learning_item_text(this: *mut Il2CppObject, vtable: &VtableV2, 
         get_cost(info_obj)
     } else { 0 };
 
-    let name_text_obj: *mut Il2CppObject = std::ptr::null_mut();
-    (vtable.il2cpp_get_field_value)(this as *mut c_void, (vtable.il2cpp_get_field_from_name)(class, c"_nameText".as_ptr()), &name_text_obj as *const _ as *mut c_void);
+    let name_field = (vtable.il2cpp_get_field_from_name)(class, c"_nameText".as_ptr());
+    if name_field.is_null() { return; }
+    let mut name_text_obj: *mut Il2CppObject = std::ptr::null_mut();
+    (vtable.il2cpp_get_field_value)(this as *mut c_void, name_field, &mut name_text_obj as *mut _ as *mut c_void);
     if name_text_obj.is_null() { return; }
 
     let ui_image = (vtable.il2cpp_get_assembly_image)(c"UnityEngine.UI".as_ptr());
     let text_class = (vtable.il2cpp_get_class)(ui_image, c"UnityEngine.UI".as_ptr(), c"Text".as_ptr());
-    let get_text: extern "C" fn(*mut Il2CppObject) -> *mut Il2CppString = std::mem::transmute((vtable.il2cpp_get_method_addr_cached)(text_class, c"get_text".as_ptr(), 0));
-    let set_text: extern "C" fn(*mut Il2CppObject, *mut Il2CppString) = std::mem::transmute((vtable.il2cpp_get_method_addr_cached)(text_class, c"set_text".as_ptr(), 1));
+    let get_text_addr = (vtable.il2cpp_get_method_addr_cached)(text_class, c"get_text".as_ptr(), 0);
+    let set_text_addr = (vtable.il2cpp_get_method_addr_cached)(text_class, c"set_text".as_ptr(), 1);
+    if get_text_addr.is_null() || set_text_addr.is_null() { return; }
 
-    let current_str = (*get_text(name_text_obj)).as_string();
+    let get_text: extern "C" fn(*mut Il2CppObject) -> *mut Il2CppString = std::mem::transmute(get_text_addr);
+    let set_text: extern "C" fn(*mut Il2CppObject, *mut Il2CppString) = std::mem::transmute(set_text_addr);
+
+    let text_ptr = get_text(name_text_obj);
+    let current_str = if !text_ptr.is_null() { (*text_ptr).as_string() } else { String::new() };
     let base_str = current_str.split("<color=").next().unwrap_or(&current_str).trim_end();
 
     let strategy = state.target_strategy;
@@ -962,12 +1005,14 @@ unsafe fn update_learning_item_text(this: *mut Il2CppObject, vtable: &VtableV2, 
     };
 
     if new_text != current_str {
-        let string_new: extern "C" fn(*const c_char) -> *mut Il2CppString = std::mem::transmute(IL2CPP_STRING_NEW.load(Ordering::Relaxed));
-        set_text(name_text_obj, string_new(CString::new(new_text).unwrap().as_ptr()));
+        if let Ok(c_str) = CString::new(new_text.replace('\0', "")) {
+            let string_new: extern "C" fn(*const c_char) -> *mut Il2CppString = std::mem::transmute(IL2CPP_STRING_NEW.load(Ordering::Relaxed));
+            set_text(name_text_obj, string_new(c_str.as_ptr()));
+        }
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "android"))]
 extern "C" fn update_current_hook(this: *mut Il2CppObject) {
     let orig_ptr = UPDATE_CURRENT_ORIG.load(Ordering::Relaxed);
     if !orig_ptr.is_null() {
@@ -994,7 +1039,7 @@ extern "C" fn update_current_hook(this: *mut Il2CppObject) {
     }
 }
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(target_os = "ios")]
 extern "C" fn update_skill_name_hook(this: *mut Il2CppObject, info: *mut Il2CppObject) {
     let orig_ptr = UPDATE_SKILL_NAME_ORIG.load(Ordering::Relaxed);
     if !orig_ptr.is_null() {
@@ -1015,7 +1060,7 @@ extern "C" fn update_skill_name_hook(this: *mut Il2CppObject, info: *mut Il2CppO
             items.push(new_handle(this, false));
         }
 
-        let vtable = &*(crate::VTABLE_PTR.load(Ordering::Relaxed) as *const crate::plugin_api::VtableV2);
+        let vtable = &*(VTABLE_PTR.load(Ordering::Relaxed) as *const VtableV2);
         let state = crate::data::OPTIMIZER_STATE.lock().unwrap();
         update_learning_item_text(this, vtable, &state);
     }
@@ -1049,7 +1094,7 @@ extern "C" fn dialog_skill_hint_open_hook(skill_data_array: *mut Il2CppArray) {
         orig_fn(skill_data_array);
     }
 
-    crate::hooks::trigger_list_refresh();
+    trigger_list_refresh();
 }
 
 #[cfg(any(target_os = "windows", target_os = "ios"))]
@@ -1069,7 +1114,7 @@ extern "C" fn parts_skill_list_item_update_hook(
 
     if skill_info.is_null() || this.is_null() { return; }
 
-    let vtable = unsafe { &*(crate::VTABLE_PTR.load(Ordering::Relaxed) as *const crate::plugin_api::VtableV2) };
+    let vtable = unsafe { &*(VTABLE_PTR.load(Ordering::Relaxed) as *const VtableV2) };
     unsafe {
         let info_class = (*skill_info).klass;
         let mut skill_id = 0;
@@ -1106,27 +1151,37 @@ extern "C" fn parts_skill_list_item_update_hook(
 
         if score > 0.0 || !enable_scoring {
             let item_class = (*this).klass;
-            let name_text_obj: *mut Il2CppObject = std::ptr::null_mut();
-            (vtable.il2cpp_get_field_value)(this as *mut c_void, (vtable.il2cpp_get_field_from_name)(item_class, c"_nameText".as_ptr()), &name_text_obj as *const _ as *mut c_void);
-            if name_text_obj.is_null() { return; }
+            let name_field = (vtable.il2cpp_get_field_from_name)(item_class, c"_nameText".as_ptr());
+            if !name_field.is_null() {
+                let mut name_text_obj: *mut Il2CppObject = std::ptr::null_mut();
+                (vtable.il2cpp_get_field_value)(this as *mut c_void, name_field, &mut name_text_obj as *mut _ as *mut c_void);
+                if !name_text_obj.is_null() {
+                    let ui_image = (vtable.il2cpp_get_assembly_image)(c"UnityEngine.UI".as_ptr());
+                    let text_class = (vtable.il2cpp_get_class)(ui_image, c"UnityEngine.UI".as_ptr(), c"Text".as_ptr());
+                    let get_text_addr = (vtable.il2cpp_get_method_addr_cached)(text_class, c"get_text".as_ptr(), 0);
+                    let set_text_addr = (vtable.il2cpp_get_method_addr_cached)(text_class, c"set_text".as_ptr(), 1);
+                    if !get_text_addr.is_null() && !set_text_addr.is_null() {
+                        let get_text: extern "C" fn(*mut Il2CppObject) -> *mut Il2CppString = std::mem::transmute(get_text_addr);
+                        let set_text: extern "C" fn(*mut Il2CppObject, *mut Il2CppString) = std::mem::transmute(set_text_addr);
 
-            let ui_image = (vtable.il2cpp_get_assembly_image)(c"UnityEngine.UI".as_ptr());
-            let text_class = (vtable.il2cpp_get_class)(ui_image, c"UnityEngine.UI".as_ptr(), c"Text".as_ptr());
-            let get_text: extern "C" fn(*mut Il2CppObject) -> *mut Il2CppString = std::mem::transmute((vtable.il2cpp_get_method_addr_cached)(text_class, c"get_text".as_ptr(), 0));
-            let set_text: extern "C" fn(*mut Il2CppObject, *mut Il2CppString) = std::mem::transmute((vtable.il2cpp_get_method_addr_cached)(text_class, c"set_text".as_ptr(), 1));
+                        let text_ptr = get_text(name_text_obj);
+                        let current_str = if !text_ptr.is_null() { (*text_ptr).as_string() } else { String::new() };
+                        let base_str = current_str.split("<color=").next().unwrap_or(&current_str).trim_end();
 
-            let current_str = (*get_text(name_text_obj)).as_string();
-            let base_str = current_str.split("<color=").next().unwrap_or(&current_str).trim_end();
+                        let new_text = if score > 0.0 && enable_scoring {
+                            format!("{} <color=#ffb000>[{:.2}pt]</color>", base_str, score)
+                        } else {
+                            base_str.to_string()
+                        };
 
-            let new_text = if score > 0.0 && enable_scoring {
-                format!("{} <color=#ffb000>[{:.2}pt]</color>", base_str, score)
-            } else {
-                base_str.to_string()
-            };
-
-            if new_text != current_str {
-                let string_new: extern "C" fn(*const c_char) -> *mut Il2CppString = std::mem::transmute(IL2CPP_STRING_NEW.load(Ordering::Relaxed));
-                set_text(name_text_obj, string_new(CString::new(new_text).unwrap().as_ptr()));
+                        if new_text != current_str {
+                            if let Ok(c_str) = CString::new(new_text.replace('\0', "")) {
+                                let string_new: extern "C" fn(*const c_char) -> *mut Il2CppString = std::mem::transmute(IL2CPP_STRING_NEW.load(Ordering::Relaxed));
+                                set_text(name_text_obj, string_new(c_str.as_ptr()));
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1144,7 +1199,7 @@ extern "C" fn parts_skill_list_item_setup_need_skill_point_hook(this: *mut Il2Cp
 
     if this.is_null() { return; }
 
-    let vtable = unsafe { &*(crate::VTABLE_PTR.load(Ordering::Relaxed) as *const crate::plugin_api::VtableV2) };
+    let vtable = unsafe { &*(VTABLE_PTR.load(Ordering::Relaxed) as *const VtableV2) };
     unsafe {
         let item_class = (*this).klass;
 
@@ -1189,32 +1244,42 @@ extern "C" fn parts_skill_list_item_setup_need_skill_point_hook(this: *mut Il2Cp
         let score = crate::data::get_skill_score(skill_id, strategy).unwrap_or(0.0);
 
         if score > 0.0 || !enable_scoring {
-            let name_text_obj: *mut Il2CppObject = std::ptr::null_mut();
-            (vtable.il2cpp_get_field_value)(this as *mut c_void, (vtable.il2cpp_get_field_from_name)(item_class, c"_nameText".as_ptr()), &name_text_obj as *const _ as *mut c_void);
-            if name_text_obj.is_null() { return; }
+            let name_field = (vtable.il2cpp_get_field_from_name)(item_class, c"_nameText".as_ptr());
+            if !name_field.is_null() {
+                let mut name_text_obj: *mut Il2CppObject = std::ptr::null_mut();
+                (vtable.il2cpp_get_field_value)(this as *mut c_void, name_field, &mut name_text_obj as *mut _ as *mut c_void);
+                if !name_text_obj.is_null() {
+                    let ui_image = (vtable.il2cpp_get_assembly_image)(c"UnityEngine.UI".as_ptr());
+                    let text_class = (vtable.il2cpp_get_class)(ui_image, c"UnityEngine.UI".as_ptr(), c"Text".as_ptr());
+                    let get_text_addr = (vtable.il2cpp_get_method_addr_cached)(text_class, c"get_text".as_ptr(), 0);
+                    let set_text_addr = (vtable.il2cpp_get_method_addr_cached)(text_class, c"set_text".as_ptr(), 1);
+                    if !get_text_addr.is_null() && !set_text_addr.is_null() {
+                        let get_text: extern "C" fn(*mut Il2CppObject) -> *mut Il2CppString = std::mem::transmute(get_text_addr);
+                        let set_text: extern "C" fn(*mut Il2CppObject, *mut Il2CppString) = std::mem::transmute(set_text_addr);
 
-            let ui_image = (vtable.il2cpp_get_assembly_image)(c"UnityEngine.UI".as_ptr());
-            let text_class = (vtable.il2cpp_get_class)(ui_image, c"UnityEngine.UI".as_ptr(), c"Text".as_ptr());
-            let get_text: extern "C" fn(*mut Il2CppObject) -> *mut crate::il2cpp_types::Il2CppString = std::mem::transmute((vtable.il2cpp_get_method_addr_cached)(text_class, c"get_text".as_ptr(), 0));
-            let set_text: extern "C" fn(*mut Il2CppObject, *mut crate::il2cpp_types::Il2CppString) = std::mem::transmute((vtable.il2cpp_get_method_addr_cached)(text_class, c"set_text".as_ptr(), 1));
+                        let text_ptr = get_text(name_text_obj);
+                        let current_str = if !text_ptr.is_null() { (*text_ptr).as_string() } else { String::new() };
+                        let base_str = current_str.split("<color=").next().unwrap_or(&current_str).trim_end();
 
-            let current_str = (*get_text(name_text_obj)).as_string();
-            let base_str = current_str.split("<color=").next().unwrap_or(&current_str).trim_end();
+                        let new_text = if score > 0.0 && enable_scoring {
+                            format!("{} <color=#ffb000>[{:.2}pt]</color>", base_str, score)
+                        } else {
+                            base_str.to_string()
+                        };
 
-            let new_text = if score > 0.0 && enable_scoring {
-                format!("{} <color=#ffb000>[{:.2}pt]</color>", base_str, score)
-            } else {
-                base_str.to_string()
-            };
-
-            if new_text != current_str {
-                let string_new: extern "C" fn(*const std::ffi::c_char) -> *mut crate::il2cpp_types::Il2CppString = std::mem::transmute(IL2CPP_STRING_NEW.load(Ordering::Relaxed));
-                set_text(name_text_obj, string_new(std::ffi::CString::new(new_text).unwrap().as_ptr()));
+                        if new_text != current_str {
+                            if let Ok(c_str) = CString::new(new_text.replace('\0', "")) {
+                                let string_new: extern "C" fn(*const c_char) -> *mut Il2CppString = std::mem::transmute(IL2CPP_STRING_NEW.load(Ordering::Relaxed));
+                                set_text(name_text_obj, string_new(c_str.as_ptr()));
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
-    unsafe { apply_live_ui_updates(false); }
+    NEEDS_LIVE_UPDATE.store(true, Ordering::SeqCst);
 }
 
 extern "C" fn parts_skill_list_container_update_hook(
@@ -1223,7 +1288,7 @@ extern "C" fn parts_skill_list_container_update_hook(
     resource_hash: i32
 ) {
     if !info_list.is_null() {
-        let vtable = unsafe { &*(crate::VTABLE_PTR.load(Ordering::Relaxed) as *const crate::plugin_api::VtableV2) };
+        let vtable = unsafe { &*(VTABLE_PTR.load(Ordering::Relaxed) as *const VtableV2) };
         unsafe {
             let list_class = (*info_list).klass;
             let size_field = (vtable.il2cpp_get_field_from_name)(list_class, c"_size".as_ptr());
@@ -1233,7 +1298,7 @@ extern "C" fn parts_skill_list_container_update_hook(
                 let mut size: i32 = 0;
                 (vtable.il2cpp_get_field_value)(info_list as _, size_field, &mut size as *mut _ as _);
 
-                let mut items_array: *mut crate::il2cpp_types::Il2CppArray = std::ptr::null_mut();
+                let mut items_array: *mut Il2CppArray = std::ptr::null_mut();
                 (vtable.il2cpp_get_field_value)(info_list as _, items_field, &mut items_array as *mut _ as _);
 
                 if !items_array.is_null() && size > 1 {
@@ -1254,7 +1319,7 @@ extern "C" fn parts_skill_list_container_update_hook(
                         let get_game_object: extern "C" fn(*mut Il2CppObject) -> *mut Il2CppObject = std::mem::transmute(get_game_object_addr);
                         let get_transform: extern "C" fn(*mut Il2CppObject) -> *mut Il2CppObject = std::mem::transmute(get_transform_addr);
                         let get_parent: extern "C" fn(*mut Il2CppObject) -> *mut Il2CppObject = std::mem::transmute(get_parent_addr);
-                        let get_name: extern "C" fn(*mut Il2CppObject) -> *mut crate::il2cpp_types::Il2CppString = std::mem::transmute(get_name_addr);
+                        let get_name: extern "C" fn(*mut Il2CppObject) -> *mut Il2CppString = std::mem::transmute(get_name_addr);
 
                         container_transform = get_transform(this);
                         let mut curr = container_transform;
@@ -1330,6 +1395,7 @@ extern "C" fn parts_skill_list_container_update_hook(
     }
 
     unsafe { apply_live_ui_updates(false); }
+    NEEDS_LIVE_UPDATE.store(true, Ordering::SeqCst);
 }
 
 extern "C" fn setup_skill_content_hook(
@@ -1343,7 +1409,7 @@ extern "C" fn setup_skill_content_hook(
             for &(handle, _) in items.iter() { free_handle(handle); }
             items.clear();
         }
-        crate::hooks::TRANSFORM_ORIGINAL_ORDER.lock().unwrap().clear();
+        TRANSFORM_ORIGINAL_ORDER.lock().unwrap().clear();
     }
 
     let orig_ptr = SETUP_SKILL_CONTENT_ORIG.load(Ordering::Relaxed);
@@ -1353,6 +1419,7 @@ extern "C" fn setup_skill_content_hook(
     }
 
     unsafe { apply_live_ui_updates(false); }
+    NEEDS_LIVE_UPDATE.store(true, Ordering::SeqCst);
 }
 
 extern "C" fn deck_skill_item_update_hook(
@@ -1368,7 +1435,7 @@ extern "C" fn deck_skill_item_update_hook(
 
     if info.is_null() || this.is_null() { return; }
 
-    let vtable = unsafe { &*(crate::VTABLE_PTR.load(Ordering::Relaxed) as *const crate::plugin_api::VtableV2) };
+    let vtable = unsafe { &*(VTABLE_PTR.load(Ordering::Relaxed) as *const VtableV2) };
     unsafe {
         let info_class = (*info).klass;
         let mut skill_id = 0;
@@ -1399,34 +1466,45 @@ extern "C" fn deck_skill_item_update_hook(
 
         if score > 0.0 || !enable_scoring {
             let item_class = (*this).klass;
-            let name_text_obj: *mut Il2CppObject = std::ptr::null_mut();
+            let name_field = (vtable.il2cpp_get_field_from_name)(item_class, c"_name".as_ptr());
+            if !name_field.is_null() {
+                let mut name_text_obj: *mut Il2CppObject = std::ptr::null_mut();
+                (vtable.il2cpp_get_field_value)(this as *mut c_void, name_field, &mut name_text_obj as *mut _ as *mut c_void);
+                if !name_text_obj.is_null() {
+                    let ui_image = (vtable.il2cpp_get_assembly_image)(c"UnityEngine.UI".as_ptr());
+                    let text_class = (vtable.il2cpp_get_class)(ui_image, c"UnityEngine.UI".as_ptr(), c"Text".as_ptr());
+                    let get_text_addr = (vtable.il2cpp_get_method_addr_cached)(text_class, c"get_text".as_ptr(), 0);
+                    let set_text_addr = (vtable.il2cpp_get_method_addr_cached)(text_class, c"set_text".as_ptr(), 1);
+                    if !get_text_addr.is_null() && !set_text_addr.is_null() {
+                        let get_text: extern "C" fn(*mut Il2CppObject) -> *mut Il2CppString = std::mem::transmute(get_text_addr);
+                        let set_text: extern "C" fn(*mut Il2CppObject, *mut Il2CppString) = std::mem::transmute(set_text_addr);
 
-            (vtable.il2cpp_get_field_value)(this as *mut c_void, (vtable.il2cpp_get_field_from_name)(item_class, c"_name".as_ptr()), &name_text_obj as *const _ as *mut c_void);
-            if name_text_obj.is_null() { return; }
+                        let text_ptr = get_text(name_text_obj);
+                        let current_str = if !text_ptr.is_null() { (*text_ptr).as_string() } else { String::new() };
+                        let base_str = current_str.split("<color=").next().unwrap_or(&current_str).trim_end();
 
-            let ui_image = (vtable.il2cpp_get_assembly_image)(c"UnityEngine.UI".as_ptr());
-            let text_class = (vtable.il2cpp_get_class)(ui_image, c"UnityEngine.UI".as_ptr(), c"Text".as_ptr());
-            let get_text: extern "C" fn(*mut Il2CppObject) -> *mut Il2CppString = std::mem::transmute((vtable.il2cpp_get_method_addr_cached)(text_class, c"get_text".as_ptr(), 0));
-            let set_text: extern "C" fn(*mut Il2CppObject, *mut Il2CppString) = std::mem::transmute((vtable.il2cpp_get_method_addr_cached)(text_class, c"set_text".as_ptr(), 1));
+                        let new_text = if score > 0.0 && enable_scoring {
+                            format!("{} <color=#ffb000>[{:.2}pt]</color>", base_str, score)
+                        } else {
+                            base_str.to_string()
+                        };
 
-            let current_str = (*get_text(name_text_obj)).as_string();
-            let base_str = current_str.split("<color=").next().unwrap_or(&current_str).trim_end();
-
-            let new_text = if score > 0.0 && enable_scoring {
-                format!("{} <color=#ffb000>[{:.2}pt]</color>", base_str, score)
-            } else {
-                base_str.to_string()
-            };
-
-            if new_text != current_str {
-                let string_new: extern "C" fn(*const c_char) -> *mut Il2CppString = std::mem::transmute(IL2CPP_STRING_NEW.load(Ordering::Relaxed));
-                set_text(name_text_obj, string_new(CString::new(new_text).unwrap().as_ptr()));
+                        if new_text != current_str {
+                            if let Ok(c_str) = CString::new(new_text.replace('\0', "")) {
+                                let string_new: extern "C" fn(*const c_char) -> *mut Il2CppString = std::mem::transmute(IL2CPP_STRING_NEW.load(Ordering::Relaxed));
+                                set_text(name_text_obj, string_new(c_str.as_ptr()));
+                            }
+                        }
+                    }
+                }
             }
         }
     }
+
+    NEEDS_LIVE_UPDATE.store(true, Ordering::SeqCst);
 }
 
-pub unsafe fn sort_setup_parameter_list(setup_parameter: *mut Il2CppObject, vtable: &crate::plugin_api::VtableV2) {
+pub unsafe fn sort_setup_parameter_list(setup_parameter: *mut Il2CppObject, vtable: &VtableV2) {
     let param_class = (*setup_parameter).klass;
     let list_field = (vtable.il2cpp_get_field_from_name)(param_class, c"<SkillInfoList>k__BackingField".as_ptr());
     if list_field.is_null() { return; }
@@ -1444,7 +1522,7 @@ pub unsafe fn sort_setup_parameter_list(setup_parameter: *mut Il2CppObject, vtab
     let mut size: i32 = 0;
     (vtable.il2cpp_get_field_value)(info_list as _, size_field, &mut size as *mut _ as _);
 
-    let mut items_array: *mut crate::il2cpp_types::Il2CppArray = std::ptr::null_mut();
+    let mut items_array: *mut Il2CppArray = std::ptr::null_mut();
     (vtable.il2cpp_get_field_value)(info_list as _, items_field, &mut items_array as *mut _ as _);
 
     if items_array.is_null() || size <= 1 { return; }
@@ -1540,7 +1618,7 @@ extern "C" fn parts_single_mode_skill_list_setup_hook(
     resource_hash: i32
 ) {
     if !setup_parameter.is_null() {
-        let vtable = unsafe { &*(crate::VTABLE_PTR.load(Ordering::Relaxed) as *const crate::plugin_api::VtableV2) };
+        let vtable = unsafe { &*(VTABLE_PTR.load(Ordering::Relaxed) as *const VtableV2) };
         unsafe {
             let new_handle: extern "C" fn(*mut Il2CppObject, bool) -> u32 = std::mem::transmute(IL2CPP_GCHANDLE_NEW.load(Ordering::Relaxed));
             let free_handle: extern "C" fn(u32) = std::mem::transmute(IL2CPP_GCHANDLE_FREE.load(Ordering::Relaxed));
@@ -1563,6 +1641,8 @@ extern "C" fn parts_single_mode_skill_list_setup_hook(
         let orig_fn: extern "C" fn(*mut Il2CppObject, *mut Il2CppObject, i32) = unsafe { std::mem::transmute(orig_ptr) };
         orig_fn(this, setup_parameter, resource_hash);
     }
+
+    NEEDS_LIVE_UPDATE.store(true, Ordering::SeqCst);
 }
 
 extern "C" fn factor_list_item_setup_hook(
@@ -1583,7 +1663,7 @@ extern "C" fn factor_list_item_setup_hook(
 
     if factor.is_null() || this.is_null() { return; }
 
-    let vtable = unsafe { &*(crate::VTABLE_PTR.load(Ordering::Relaxed) as *const crate::plugin_api::VtableV2) };
+    let vtable = unsafe { &*(VTABLE_PTR.load(Ordering::Relaxed) as *const VtableV2) };
     unsafe {
         let factor_class = (*factor).klass;
 
@@ -1613,29 +1693,37 @@ extern "C" fn factor_list_item_setup_hook(
 
         if let Some(db) = crate::data::SKILL_DB.as_ref() {
             if let Some(&skill_id) = db.factor_to_skill.get(&factor_group_id) {
-
                 let score = crate::data::get_skill_score(skill_id, strategy).unwrap_or(0.0);
 
                 if score > 0.0 {
                     let item_class = (*this).klass;
-                    let name_text_obj: *mut Il2CppObject = std::ptr::null_mut();
+                    let name_field = (vtable.il2cpp_get_field_from_name)(item_class, c"_factorName".as_ptr());
+                    if !name_field.is_null() {
+                        let mut name_text_obj: *mut Il2CppObject = std::ptr::null_mut();
+                        (vtable.il2cpp_get_field_value)(this as *mut c_void, name_field, &mut name_text_obj as *mut _ as *mut c_void);
 
-                    (vtable.il2cpp_get_field_value)(this as *mut c_void, (vtable.il2cpp_get_field_from_name)(item_class, c"_factorName".as_ptr()), &name_text_obj as *const _ as *mut c_void);
+                        if !name_text_obj.is_null() {
+                            let ui_image = (vtable.il2cpp_get_assembly_image)(c"UnityEngine.UI".as_ptr());
+                            let text_class = (vtable.il2cpp_get_class)(ui_image, c"UnityEngine.UI".as_ptr(), c"Text".as_ptr());
+                            let get_text_addr = (vtable.il2cpp_get_method_addr_cached)(text_class, c"get_text".as_ptr(), 0);
+                            let set_text_addr = (vtable.il2cpp_get_method_addr_cached)(text_class, c"set_text".as_ptr(), 1);
+                            if !get_text_addr.is_null() && !set_text_addr.is_null() {
+                                let get_text: extern "C" fn(*mut Il2CppObject) -> *mut Il2CppString = std::mem::transmute(get_text_addr);
+                                let set_text: extern "C" fn(*mut Il2CppObject, *mut Il2CppString) = std::mem::transmute(set_text_addr);
 
-                    if !name_text_obj.is_null() {
-                        let ui_image = (vtable.il2cpp_get_assembly_image)(c"UnityEngine.UI".as_ptr());
-                        let text_class = (vtable.il2cpp_get_class)(ui_image, c"UnityEngine.UI".as_ptr(), c"Text".as_ptr());
-                        let get_text: extern "C" fn(*mut Il2CppObject) -> *mut crate::il2cpp_types::Il2CppString = std::mem::transmute((vtable.il2cpp_get_method_addr_cached)(text_class, c"get_text".as_ptr(), 0));
-                        let set_text: extern "C" fn(*mut Il2CppObject, *mut crate::il2cpp_types::Il2CppString) = std::mem::transmute((vtable.il2cpp_get_method_addr_cached)(text_class, c"set_text".as_ptr(), 1));
+                                let text_ptr = get_text(name_text_obj);
+                                let current_str = if !text_ptr.is_null() { (*text_ptr).as_string() } else { String::new() };
+                                let base_str = current_str.split("<color=").next().unwrap_or(&current_str).trim_end();
 
-                        let current_str = (*get_text(name_text_obj)).as_string();
-                        let base_str = current_str.split("<color=").next().unwrap_or(&current_str).trim_end();
+                                let new_text = format!("{} <color=#ffb000>[{:.2}pt]</color>", base_str, score);
 
-                        let new_text = format!("{} <color=#ffb000>[{:.2}pt]</color>", base_str, score);
-
-                        if new_text != current_str {
-                            let string_new: extern "C" fn(*const std::ffi::c_char) -> *mut crate::il2cpp_types::Il2CppString = std::mem::transmute(crate::hooks::IL2CPP_STRING_NEW.load(Ordering::Relaxed));
-                            set_text(name_text_obj, string_new(std::ffi::CString::new(new_text).unwrap().as_ptr()));
+                                if new_text != current_str {
+                                    if let Ok(c_str) = CString::new(new_text.replace('\0', "")) {
+                                        let string_new: extern "C" fn(*const c_char) -> *mut Il2CppString = std::mem::transmute(IL2CPP_STRING_NEW.load(Ordering::Relaxed));
+                                        set_text(name_text_obj, string_new(c_str.as_ptr()));
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1652,7 +1740,7 @@ extern "C" fn get_filtered_factor_group_list_hook(this: *mut Il2CppObject) -> *m
 
     if list_obj.is_null() { return list_obj; }
 
-    let vtable = unsafe { &*(crate::VTABLE_PTR.load(Ordering::Relaxed) as *const crate::plugin_api::VtableV2) };
+    let vtable = unsafe { &*(VTABLE_PTR.load(Ordering::Relaxed) as *const VtableV2) };
 
     unsafe {
         let list_class = (*list_obj).klass;
@@ -1666,7 +1754,7 @@ extern "C" fn get_filtered_factor_group_list_hook(this: *mut Il2CppObject) -> *m
 
         if size <= 1 { return list_obj; }
 
-        let mut items_array: *mut crate::il2cpp_types::Il2CppArray = std::ptr::null_mut();
+        let mut items_array: *mut Il2CppArray = std::ptr::null_mut();
         (vtable.il2cpp_get_field_value)(list_obj as *mut c_void, items_field, &mut items_array as *mut _ as *mut c_void);
 
         if items_array.is_null() { return list_obj; }
@@ -1770,7 +1858,7 @@ extern "C" fn dialog_single_mode_succession_skill_list_setup_hook(
     unsafe { apply_live_ui_updates(true); }
 }
 
-pub fn is_valid_obj(obj: *mut crate::il2cpp_types::Il2CppObject) -> bool {
+pub fn is_valid_obj(obj: *mut Il2CppObject) -> bool {
     if obj.is_null() { return false; }
     let cached_ptr = unsafe { *(((obj as *mut u8).add(0x10)) as *const usize) };
     cached_ptr != 0
